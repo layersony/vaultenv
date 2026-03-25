@@ -44,7 +44,6 @@ def derive_key(phrase: str, salt: bytes) -> bytes:
     )
     return base64.urlsafe_b64encode(kdf.derive(phrase.encode()))
 
-
 def encrypt_value(value: str, phrase: str) -> dict:
     salt      = os.urandom(16)
     key       = derive_key(phrase, salt)
@@ -56,7 +55,6 @@ def encrypt_value(value: str, phrase: str) -> dict:
         "phrase_hash": hashlib.sha256(phrase.encode()).hexdigest(),
     }
 
-
 def decrypt_value(stored: dict, phrase: str) -> str:
     if hashlib.sha256(phrase.encode()).hexdigest() != stored["phrase_hash"]:
         raise ValueError("Invalid passphrase")
@@ -65,7 +63,6 @@ def decrypt_value(stored: dict, phrase: str) -> str:
     f         = Fernet(key)
     encrypted = base64.b64decode(stored["encrypted"])
     return f.decrypt(encrypted).decode()
-
 
 def parse_env_content(content: str) -> dict:
     result = {}
@@ -77,7 +74,6 @@ def parse_env_content(content: str) -> dict:
             k, _, v = line.partition("=")
             result[k.strip()] = v.strip()
     return result
-
 
 # ---------------------------------------------------------------------------
 # Routes
@@ -105,7 +101,7 @@ def create_project():
         projects_col.insert_one({
             "name":        name,
             "description": description,
-            "created_at":  datetime.utcnow().isoformat(),
+            "created_at":  datetime.now(UTC).isoformat(),
         })
     except DuplicateKeyError:
         return jsonify({"error": "Project already exists"}), 409
@@ -178,6 +174,64 @@ def get_secrets(project):
 
     return jsonify({"secrets": decrypted, "failed_keys": failed_keys})
 
+@app.route("/api/projects/<project>/secrets/<key>", methods=["PATCH"])
+def edit_secret(project, key):
+    """Update a secret's value and/or rename its key.
+    Body: { phrase, new_value, new_key (optional) }
+    The phrase must decrypt the existing secret (auth check) and is reused
+    to re-encrypt the new value — passphrase stays the same.
+    """
+    doc = secrets_col.find_one({"project": project, "key": key})
+    if not doc:
+        return jsonify({"error": "Key not found"}), 404
+
+    body      = request.json or {}
+    phrase    = body.get("phrase", "").strip()
+    new_value = body.get("new_value", "").strip()
+    new_key   = body.get("new_key", key).strip().upper()
+
+    if not phrase:
+        return jsonify({"error": "Passphrase is required"}), 400
+    if not new_value:
+        return jsonify({"error": "New value is required"}), 400
+
+    # Verify the passphrase against the existing secret
+    try:
+        decrypt_value(doc, phrase)
+    except Exception:
+        return jsonify({"error": "Invalid passphrase"}), 403
+
+    # If renaming, make sure the new key doesn't already exist (unless same)
+    if new_key != key and secrets_col.find_one({"project": project, "key": new_key}):
+        return jsonify({"error": f"A secret named '{new_key}' already exists"}), 409
+
+    enc = encrypt_value(new_value, phrase)
+    now = datetime.now(UTC).isoformat()
+
+    if new_key != key:
+        # Delete old doc and insert under new key
+        secrets_col.delete_one({"project": project, "key": key})
+        secrets_col.insert_one({
+            "project":     project,
+            "key":         new_key,
+            "encrypted":   enc["encrypted"],
+            "salt":        enc["salt"],
+            "phrase_hash": enc["phrase_hash"],
+            "updated_at":  now,
+        })
+    else:
+        secrets_col.update_one(
+            {"project": project, "key": key},
+            {"$set": {
+                "encrypted":   enc["encrypted"],
+                "salt":        enc["salt"],
+                "phrase_hash": enc["phrase_hash"],
+                "updated_at":  now,
+            }},
+        )
+
+    return jsonify({"success": True, "key": new_key})
+
 @app.route("/api/projects/<project>/secrets/<key>", methods=["DELETE"])
 def delete_secret(project, key):
     doc = secrets_col.find_one({"project": project, "key": key})
@@ -203,4 +257,4 @@ def delete_project(project):
     return jsonify({"success": True})
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    app.run(debug=True)

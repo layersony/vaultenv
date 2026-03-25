@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>VaultEnv</title>
+<title>VaultEnv — Secure Secret Manager</title>
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -393,367 +393,440 @@
   </div>
 </div>
 
+<div class="modal-overlay" id="modal-edit-secret">
+  <div class="modal">
+    <div class="modal-title">Edit Secret</div>
+    <div class="modal-sub">Update the value or rename the key — passphrase required to decrypt &amp; re-encrypt</div>
+    <div class="form-group">
+      <label class="form-label">Key Name</label>
+      <input class="form-input" id="edit-key-name" placeholder="KEY_NAME" style="text-transform:uppercase" />
+    </div>
+    <div class="form-group">
+      <label class="form-label">New Value</label>
+      <input class="form-input" id="edit-key-value" type="password" placeholder="new secret value..." />
+      <div style="display:flex;align-items:center;gap:6px;margin-top:6px">
+        <input type="checkbox" id="edit-show-val" onchange="document.getElementById('edit-key-value').type=this.checked?'text':'password'" />
+        <label for="edit-show-val" style="font-size:11px;color:var(--muted);cursor:pointer">Show value</label>
+      </div>
+    </div>
+    <div class="divider"></div>
+    <div class="form-group" style="margin-top:12px">
+      <label class="form-label">🔑 Passphrase (to verify &amp; re-encrypt)</label>
+      <input class="form-input" id="edit-phrase" type="password" placeholder="Your passphrase..." />
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" onclick="closeModal('edit-secret')">Cancel</button>
+      <button class="btn btn-primary" onclick="saveEditSecret()">Save Changes</button>
+    </div>
+  </div>
+</div>
+
 <div class="toasts" id="toasts"></div>
 
 <script>
-let currentProject = null;
-let decryptedSecrets = {};
-let fileContent = null;
+  let currentProject = null;
+  let decryptedSecrets = {};
+  let fileContent = null;
 
-// Init
-loadProjects();
-
-async function loadProjects() {
-  const res = await fetch('/api/projects');
-  const projects = await res.json();
-  renderSidebar(projects);
-}
-
-function renderSidebar(projects) {
-  const list = document.getElementById('project-list');
-  const emojis = ['🔷','🟢','🔴','🟡','🟣','🔶','⚡','🔥'];
-  list.innerHTML = projects.map((p, i) => `
-    <div class="project-item ${p.name === currentProject ? 'active' : ''}" onclick="selectProject('${p.name}')">
-      <div class="project-icon">${emojis[i % emojis.length]}</div>
-      <div class="project-info">
-        <div class="project-name">${p.name}</div>
-        <div class="project-count">${p.key_count} secret${p.key_count !== 1 ? 's' : ''}</div>
-      </div>
-    </div>
-  `).join('');
-  if (!projects.length) {
-    list.innerHTML = '<div style="padding:8px 12px;font-size:11px;color:var(--muted)">No projects yet</div>';
-  }
-}
-
-function selectProject(name) {
-  currentProject = name;
-  decryptedSecrets = {};
+  // Init
   loadProjects();
-  renderProjectView();
-}
 
-async function renderProjectView() {
-  const res = await fetch('/api/projects');
-  const projects = await res.json();
-  const proj = projects.find(p => p.name === currentProject);
-  if (!proj) return;
-
-  document.getElementById('topbar-title').textContent = currentProject;
-  document.getElementById('topbar-desc').innerHTML = proj.description
-    ? `<span class="status-dot"></span>${proj.description} — ${proj.key_count} encrypted secret${proj.key_count !== 1 ? 's' : ''}`
-    : `<span class="status-dot"></span>${proj.key_count} encrypted secret${proj.key_count !== 1 ? 's' : ''}`;
-  document.getElementById('topbar-actions').style.display = 'flex';
-
-  const content = document.getElementById('content');
-
-  if (proj.key_count === 0) {
-    content.innerHTML = `
-      <div class="empty-state">
-        <div class="empty-icon">📭</div>
-        <div class="empty-title">No secrets yet</div>
-        <div class="empty-desc">Upload a .env file or add individual secrets to get started.</div>
-        <div style="display:flex;gap:8px;margin-top:8px">
-          <button class="btn btn-primary" onclick="openModal('upload-env')">⬆ Upload .env</button>
-          <button class="btn btn-ghost" onclick="openModal('add-raw')">+ Add Secret</button>
-        </div>
-      </div>`;
-    return;
+  async function loadProjects() {
+    const res = await fetch('/api/projects');
+    const projects = await res.json();
+    renderSidebar(projects);
   }
 
-  content.innerHTML = `
-    <div class="unlock-bar">
-      <input type="password" id="unlock-phrase" placeholder="Enter passphrase to decrypt secrets..." onkeydown="if(event.key==='Enter')unlockSecrets()" />
-      <button class="btn btn-primary" onclick="unlockSecrets()">🔓 Unlock</button>
-      ${Object.keys(decryptedSecrets).length ? '<button class="btn btn-ghost" onclick="lockSecrets()">🔒 Lock</button>' : ''}
-    </div>
-    <div class="secrets-header">
-      <div class="secrets-title">Stored Secrets <span class="tag">${proj.key_count} keys</span></div>
-      <div class="secrets-meta">${Object.keys(decryptedSecrets).length ? '🟢 Decrypted' : '🔴 Encrypted'}</div>
-    </div>
-    <div class="secrets-grid" id="secrets-grid">
-      ${renderSecretCards(proj.key_count)}
-    </div>`;
-}
+  function renderSidebar(projects) {
+    const list = document.getElementById('project-list');
+    const emojis = ['🔷','🟢','🔴','🟡','🟣','🔶','⚡','🔥'];
+    list.innerHTML = projects.map((p, i) => `
+      <div class="project-item ${p.name === currentProject ? 'active' : ''}" onclick="selectProject('${p.name}')">
+        <div class="project-icon">${emojis[i % emojis.length]}</div>
+        <div class="project-info">
+          <div class="project-name">${p.name}</div>
+          <div class="project-count">${p.key_count} secret${p.key_count !== 1 ? 's' : ''}</div>
+        </div>
+      </div>
+    `).join('');
+    if (!projects.length) {
+      list.innerHTML = '<div style="padding:8px 12px;font-size:11px;color:var(--muted)">No projects yet</div>';
+    }
+  }
 
-function renderSecretCards(count) {
-  if (!Object.keys(decryptedSecrets).length) {
-    // Show placeholder locked cards
-    return Array(count).fill(0).map(() => `
-      <div class="secret-card">
-        <div class="secret-key" style="color:var(--muted)">••••••••••</div>
-        <div class="secret-value hidden">••••••••••••••••••••</div>
+  function selectProject(name) {
+    currentProject = name;
+    decryptedSecrets = {};
+    loadProjects();
+    renderProjectView();
+  }
+
+  async function renderProjectView() {
+    const res = await fetch('/api/projects');
+    const projects = await res.json();
+    const proj = projects.find(p => p.name === currentProject);
+    if (!proj) return;
+
+    document.getElementById('topbar-title').textContent = currentProject;
+    document.getElementById('topbar-desc').innerHTML = proj.description
+      ? `<span class="status-dot"></span>${proj.description} — ${proj.key_count} encrypted secret${proj.key_count !== 1 ? 's' : ''}`
+      : `<span class="status-dot"></span>${proj.key_count} encrypted secret${proj.key_count !== 1 ? 's' : ''}`;
+    document.getElementById('topbar-actions').style.display = 'flex';
+
+    const content = document.getElementById('content');
+
+    if (proj.key_count === 0) {
+      content.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">📭</div>
+          <div class="empty-title">No secrets yet</div>
+          <div class="empty-desc">Upload a .env file or add individual secrets to get started.</div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button class="btn btn-primary" onclick="openModal('upload-env')">⬆ Upload .env</button>
+            <button class="btn btn-ghost" onclick="openModal('add-raw')">+ Add Secret</button>
+          </div>
+        </div>`;
+      return;
+    }
+
+    content.innerHTML = `
+      <div class="unlock-bar">
+        <input type="password" id="unlock-phrase" placeholder="Enter passphrase to decrypt secrets..." onkeydown="if(event.key==='Enter')unlockSecrets()" />
+        <button class="btn btn-primary" onclick="unlockSecrets()">🔓 Unlock</button>
+        ${Object.keys(decryptedSecrets).length ? '<button class="btn btn-ghost" onclick="lockSecrets()">🔒 Lock</button>' : ''}
+      </div>
+      <div class="secrets-header">
+        <div class="secrets-title">Stored Secrets <span class="tag">${proj.key_count} keys</span></div>
+        <div class="secrets-meta">${Object.keys(decryptedSecrets).length ? '🟢 Decrypted' : '🔴 Encrypted'}</div>
+      </div>
+      <div class="secrets-grid" id="secrets-grid">
+        ${renderSecretCards(proj.key_count)}
+      </div>`;
+  }
+
+  function renderSecretCards(count) {
+    if (!Object.keys(decryptedSecrets).length) {
+      // Show placeholder locked cards
+      return Array(count).fill(0).map(() => `
+        <div class="secret-card">
+          <div class="secret-key" style="color:var(--muted)">••••••••••</div>
+          <div class="secret-value hidden">••••••••••••••••••••</div>
+        </div>`).join('');
+    }
+
+    return Object.entries(decryptedSecrets).map(([key, value]) => `
+      <div class="secret-card" id="card-${key}">
+        <div class="secret-key">${key}</div>
+        <div class="secret-value hidden" id="val-${key}" data-value="${escHtml(value)}">••••••••••••••••</div>
+        <div class="secret-actions">
+          <button class="icon-btn" onclick="toggleValue('${key}')" title="Show/Hide">👁</button>
+          <button class="icon-btn" onclick="copyValue('${key}')" title="Copy">📋</button>
+          <button class="icon-btn" onclick="openEditModal('${key}')" title="Edit">✏️</button>
+          <button class="icon-btn danger" onclick="deleteKey('${key}')" title="Delete">🗑</button>
+        </div>
       </div>`).join('');
   }
 
-  return Object.entries(decryptedSecrets).map(([key, value]) => `
-    <div class="secret-card" id="card-${key}">
-      <div class="secret-key">${key}</div>
-      <div class="secret-value hidden" id="val-${key}" data-value="${escHtml(value)}">••••••••••••••••</div>
-      <div class="secret-actions">
-        <button class="icon-btn" onclick="toggleValue('${key}')" title="Show/Hide">👁</button>
-        <button class="icon-btn" onclick="copyValue('${key}')" title="Copy">📋</button>
-        <button class="icon-btn danger" onclick="deleteKey('${key}')" title="Delete">🗑</button>
-      </div>
-    </div>`).join('');
-}
+  function escHtml(str) {
+    return str.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
 
-function escHtml(str) {
-  return str.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
+  async function unlockSecrets() {
+    const phrase = document.getElementById('unlock-phrase').value;
+    if (!phrase) return toast('Enter your passphrase', 'error');
+    const res = await fetch(`/api/projects/${currentProject}/secrets`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({phrase})
+    });
+    const data = await res.json();
+    if (!res.ok) return toast(data.error || 'Invalid passphrase', 'error');
+    decryptedSecrets = data.secrets;
+    toast(`Decrypted ${Object.keys(decryptedSecrets).length} secrets`, 'success');
+    renderProjectView();
+  }
 
-async function unlockSecrets() {
-  const phrase = document.getElementById('unlock-phrase').value;
-  if (!phrase) return toast('Enter your passphrase', 'error');
-  const res = await fetch(`/api/projects/${currentProject}/secrets`, {
-    method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({phrase})
+  function lockSecrets() {
+    decryptedSecrets = {};
+    renderProjectView();
+    toast('Secrets locked', 'success');
+  }
+
+  function toggleValue(key) {
+    const el = document.getElementById('val-' + key);
+    if (el.classList.contains('hidden')) {
+      el.textContent = el.dataset.value;
+      el.classList.remove('hidden');
+    } else {
+      el.textContent = '••••••••••••••••';
+      el.classList.add('hidden');
+    }
+  }
+
+  function copyValue(key) {
+    const el = document.getElementById('val-' + key);
+    navigator.clipboard.writeText(el.dataset.value);
+    toast(`Copied ${key}`, 'success');
+  }
+
+  async function deleteKey(key) {
+    const phrase = document.getElementById('unlock-phrase')?.value || prompt('Enter passphrase to confirm deletion:');
+    if (!phrase) return;
+    const res = await fetch(`/api/projects/${currentProject}/secrets/${key}`, {
+      method: 'DELETE', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({phrase})
+    });
+    const data = await res.json();
+    if (!res.ok) return toast(data.error || 'Failed', 'error');
+    delete decryptedSecrets[key];
+    toast(`Deleted ${key}`, 'success');
+    await loadProjects();
+    renderProjectView();
+  }
+
+  async function createProject() {
+    const name = document.getElementById('new-proj-name').value.trim();
+    const desc = document.getElementById('new-proj-desc').value.trim();
+    if (!name) return toast('Project name is required', 'error');
+    const res = await fetch('/api/projects', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({name, description: desc})
+    });
+    const data = await res.json();
+    if (!res.ok) return toast(data.error || 'Failed', 'error');
+    closeModal('new-project');
+    document.getElementById('new-proj-name').value = '';
+    document.getElementById('new-proj-desc').value = '';
+    await loadProjects();
+    selectProject(name);
+    toast(`Project "${name}" created`, 'success');
+  }
+
+  async function uploadEnv() {
+    const phrase = document.getElementById('upload-phrase').value;
+    const rawContent = document.getElementById('raw-env-content').value.trim();
+    if (!phrase) return toast('Passphrase is required', 'error');
+
+    const formData = new FormData();
+    formData.append('phrase', phrase);
+
+    if (fileContent) {
+      const blob = new Blob([fileContent], {type: 'text/plain'});
+      formData.append('file', blob, '.env');
+    } else if (rawContent) {
+      formData.append('raw_content', rawContent);
+    } else {
+      return toast('Upload a file or paste content', 'error');
+    }
+
+    const res = await fetch(`/api/projects/${currentProject}/upload`, {method:'POST', body: formData});
+    const data = await res.json();
+    if (!res.ok) return toast(data.error || 'Failed', 'error');
+    closeModal('upload-env');
+    document.getElementById('upload-phrase').value = '';
+    document.getElementById('raw-env-content').value = '';
+    fileContent = null;
+    document.getElementById('file-preview').style.display = 'none';
+    await loadProjects();
+    renderProjectView();
+    toast(`${data.keys_added.length} secrets encrypted & stored`, 'success');
+  }
+
+  async function addSecret() {
+    const phrase = document.getElementById('add-phrase').value;
+    if (!phrase) return toast('Passphrase is required', 'error');
+
+    const rows = document.querySelectorAll('.secret-row');
+    const pairs = [];
+    for (const row of rows) {
+      const key = row.querySelector('.row-key').value.trim().toUpperCase();
+      const value = row.querySelector('.row-val').value;
+      if (!key && !value) continue;
+      if (!key) return toast('A secret is missing a KEY name', 'error');
+      if (!value) return toast(`Secret "${key}" is missing a value`, 'error');
+      pairs.push(`${key}=${value}`);
+    }
+    if (!pairs.length) return toast('Add at least one secret', 'error');
+
+    const formData = new FormData();
+    formData.append('phrase', phrase);
+    formData.append('raw_content', pairs.join('\n'));
+
+    const res = await fetch(`/api/projects/${currentProject}/upload`, {method:'POST', body: formData});
+    const data = await res.json();
+    if (!res.ok) return toast(data.error || 'Failed', 'error');
+
+    closeModal('add-raw');
+    document.getElementById('add-phrase').value = '';
+    initSecretRows();
+    await loadProjects();
+    renderProjectView();
+    toast(`${data.keys_added.length} secret${data.keys_added.length !== 1 ? 's' : ''} stored`, 'success');
+  }
+
+  let rowCounter = 0;
+  function addSecretRow() {
+    const id = ++rowCounter;
+    const container = document.getElementById('secret-rows');
+
+    // Add labels row on first row
+    if (container.children.length === 0) {
+      const labels = document.createElement('div');
+      labels.className = 'secret-row-labels';
+      labels.id = 'secret-row-labels';
+      labels.innerHTML = '<span>Key</span><span>Value</span><span></span>';
+      container.appendChild(labels);
+    }
+
+    const row = document.createElement('div');
+    row.className = 'secret-row';
+    row.id = `row-${id}`;
+    row.innerHTML = `
+      <input class="form-input row-key" placeholder="e.g. API_KEY" style="text-transform:uppercase" />
+      <input class="form-input row-val" type="password" placeholder="secret value..." />
+      <button class="row-del" onclick="removeSecretRow(${id})" title="Remove">✕</button>`;
+    container.appendChild(row);
+
+    // Focus the key field of the new row
+    row.querySelector('.row-key').focus();
+  }
+
+  function removeSecretRow(id) {
+    const row = document.getElementById(`row-${id}`);
+    if (row) row.remove();
+    const container = document.getElementById('secret-rows');
+    // Remove labels if no rows remain
+    if (container.querySelectorAll('.secret-row').length === 0) {
+      const labels = document.getElementById('secret-row-labels');
+      if (labels) labels.remove();
+    }
+  }
+
+  function initSecretRows() {
+    const container = document.getElementById('secret-rows');
+    container.innerHTML = '';
+    rowCounter = 0;
+    addSecretRow();
+  }
+
+  let editingKey = null;
+
+  function openEditModal(key) {
+    editingKey = key;
+    const currentValue = document.getElementById('val-' + key)?.dataset.value || '';
+    document.getElementById('edit-key-name').value = key;
+    document.getElementById('edit-key-value').value = currentValue;
+    document.getElementById('edit-key-value').type = 'password';
+    document.getElementById('edit-show-val').checked = false;
+    document.getElementById('edit-phrase').value = document.getElementById('unlock-phrase')?.value || '';
+    openModal('edit-secret');
+    // Focus value field since key is pre-filled
+    setTimeout(() => document.getElementById('edit-key-value').focus(), 50);
+  }
+
+  async function saveEditSecret() {
+    const newKey   = document.getElementById('edit-key-name').value.trim().toUpperCase();
+    const newValue = document.getElementById('edit-key-value').value;
+    const phrase   = document.getElementById('edit-phrase').value;
+
+    if (!newKey)   return toast('Key name is required', 'error');
+    if (!newValue) return toast('Value is required', 'error');
+    if (!phrase)   return toast('Passphrase is required', 'error');
+
+    const res = await fetch(`/api/projects/${currentProject}/secrets/${editingKey}`, {
+      method: 'PATCH',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ phrase, new_value: newValue, new_key: newKey }),
+    });
+    const data = await res.json();
+    if (!res.ok) return toast(data.error || 'Failed to update', 'error');
+
+    // Update in-memory decrypted store
+    delete decryptedSecrets[editingKey];
+    decryptedSecrets[data.key] = newValue;
+
+    closeModal('edit-secret');
+    editingKey = null;
+    await loadProjects();
+    renderProjectView();
+    toast(`Secret updated`, 'success');
+  }
+
+  async function deleteProject() {
+    if (!confirm(`Delete project "${currentProject}" and ALL its secrets? This cannot be undone.`)) return;
+    const res = await fetch(`/api/projects/${currentProject}`, {method:'DELETE'});
+    const data = await res.json();
+    if (!res.ok) return toast(data.error || 'Failed', 'error');
+    currentProject = null;
+    decryptedSecrets = {};
+    document.getElementById('topbar-title').textContent = 'Select a Project';
+    document.getElementById('topbar-desc').textContent = 'Choose a project from the sidebar';
+    document.getElementById('topbar-actions').style.display = 'none';
+    document.getElementById('content').innerHTML = `<div class="empty-state"><div class="empty-icon">🔐</div><div class="empty-title">No project selected</div></div>`;
+    await loadProjects();
+    toast('Project deleted', 'success');
+  }
+
+  function handleFileSelect(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = e => {
+      fileContent = e.target.result;
+      const preview = document.getElementById('file-preview');
+      document.getElementById('file-preview-content').textContent = fileContent.slice(0, 500) + (fileContent.length > 500 ? '\n...' : '');
+      preview.style.display = 'block';
+      document.getElementById('raw-input-area').style.display = 'none';
+    };
+    reader.readAsText(file);
+  }
+
+  function toggleRawInput() {
+    const area = document.getElementById('raw-input-area');
+    area.style.display = area.style.display === 'none' ? 'block' : 'none';
+    fileContent = null;
+    document.getElementById('file-preview').style.display = 'none';
+  }
+
+  function checkPhraseStrength(input, targetId) {
+    const v = input.value;
+    const el = document.getElementById(targetId);
+    if (!v) { el.textContent = ''; return; }
+    if (v.length < 6) { el.style.color = 'var(--danger)'; el.textContent = '⚠ Too short'; }
+    else if (v.length < 10) { el.style.color = '#facc15'; el.textContent = '⚡ Moderate — add more characters'; }
+    else { el.style.color = 'var(--green)'; el.textContent = '✓ Strong passphrase'; }
+  }
+
+  // Drag & drop
+  const dz = document.getElementById('drop-zone');
+  if (dz) {
+    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+    dz.addEventListener('drop', e => {
+      e.preventDefault(); dz.classList.remove('drag');
+      const file = e.dataTransfer.files[0];
+      if (file) { document.getElementById('file-input').files = e.dataTransfer.files; handleFileSelect({target:{files:[file]}}); }
+    });
+  }
+
+  function openModal(id) {
+    document.getElementById('modal-' + id).classList.add('open');
+    if (id === 'add-raw') initSecretRows();
+  }
+  function closeModal(id) { document.getElementById('modal-' + id).classList.remove('open'); }
+
+  document.querySelectorAll('.modal-overlay').forEach(m => {
+    m.addEventListener('click', e => { if (e.target === m) m.classList.remove('open'); });
   });
-  const data = await res.json();
-  if (!res.ok) return toast(data.error || 'Invalid passphrase', 'error');
-  decryptedSecrets = data.secrets;
-  toast(`Decrypted ${Object.keys(decryptedSecrets).length} secrets`, 'success');
-  renderProjectView();
-}
 
-function lockSecrets() {
-  decryptedSecrets = {};
-  renderProjectView();
-  toast('Secrets locked', 'success');
-}
-
-function toggleValue(key) {
-  const el = document.getElementById('val-' + key);
-  if (el.classList.contains('hidden')) {
-    el.textContent = el.dataset.value;
-    el.classList.remove('hidden');
-  } else {
-    el.textContent = '••••••••••••••••';
-    el.classList.add('hidden');
-  }
-}
-
-function copyValue(key) {
-  const el = document.getElementById('val-' + key);
-  navigator.clipboard.writeText(el.dataset.value);
-  toast(`Copied ${key}`, 'success');
-}
-
-async function deleteKey(key) {
-  const phrase = document.getElementById('unlock-phrase')?.value || prompt('Enter passphrase to confirm deletion:');
-  if (!phrase) return;
-  const res = await fetch(`/api/projects/${currentProject}/secrets/${key}`, {
-    method: 'DELETE', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({phrase})
-  });
-  const data = await res.json();
-  if (!res.ok) return toast(data.error || 'Failed', 'error');
-  delete decryptedSecrets[key];
-  toast(`Deleted ${key}`, 'success');
-  await loadProjects();
-  renderProjectView();
-}
-
-async function createProject() {
-  const name = document.getElementById('new-proj-name').value.trim();
-  const desc = document.getElementById('new-proj-desc').value.trim();
-  if (!name) return toast('Project name is required', 'error');
-  const res = await fetch('/api/projects', {
-    method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({name, description: desc})
-  });
-  const data = await res.json();
-  if (!res.ok) return toast(data.error || 'Failed', 'error');
-  closeModal('new-project');
-  document.getElementById('new-proj-name').value = '';
-  document.getElementById('new-proj-desc').value = '';
-  await loadProjects();
-  selectProject(name);
-  toast(`Project "${name}" created`, 'success');
-}
-
-async function uploadEnv() {
-  const phrase = document.getElementById('upload-phrase').value;
-  const rawContent = document.getElementById('raw-env-content').value.trim();
-  if (!phrase) return toast('Passphrase is required', 'error');
-
-  const formData = new FormData();
-  formData.append('phrase', phrase);
-
-  if (fileContent) {
-    const blob = new Blob([fileContent], {type: 'text/plain'});
-    formData.append('file', blob, '.env');
-  } else if (rawContent) {
-    formData.append('raw_content', rawContent);
-  } else {
-    return toast('Upload a file or paste content', 'error');
+  function toast(msg, type = 'success') {
+    const container = document.getElementById('toasts');
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = msg;
+    container.appendChild(el);
+    setTimeout(() => el.remove(), 3000);
   }
 
-  const res = await fetch(`/api/projects/${currentProject}/upload`, {method:'POST', body: formData});
-  const data = await res.json();
-  if (!res.ok) return toast(data.error || 'Failed', 'error');
-  closeModal('upload-env');
-  document.getElementById('upload-phrase').value = '';
-  document.getElementById('raw-env-content').value = '';
-  fileContent = null;
-  document.getElementById('file-preview').style.display = 'none';
-  await loadProjects();
-  renderProjectView();
-  toast(`${data.keys_added.length} secrets encrypted & stored`, 'success');
-}
-
-async function addSecret() {
-  const phrase = document.getElementById('add-phrase').value;
-  if (!phrase) return toast('Passphrase is required', 'error');
-
-  const rows = document.querySelectorAll('.secret-row');
-  const pairs = [];
-  for (const row of rows) {
-    const key = row.querySelector('.row-key').value.trim().toUpperCase();
-    const value = row.querySelector('.row-val').value;
-    if (!key && !value) continue;
-    if (!key) return toast('A secret is missing a KEY name', 'error');
-    if (!value) return toast(`Secret "${key}" is missing a value`, 'error');
-    pairs.push(`${key}=${value}`);
-  }
-  if (!pairs.length) return toast('Add at least one secret', 'error');
-
-  const formData = new FormData();
-  formData.append('phrase', phrase);
-  formData.append('raw_content', pairs.join('\n'));
-
-  const res = await fetch(`/api/projects/${currentProject}/upload`, {method:'POST', body: formData});
-  const data = await res.json();
-  if (!res.ok) return toast(data.error || 'Failed', 'error');
-
-  closeModal('add-raw');
-  document.getElementById('add-phrase').value = '';
-  initSecretRows();
-  await loadProjects();
-  renderProjectView();
-  toast(`${data.keys_added.length} secret${data.keys_added.length !== 1 ? 's' : ''} stored`, 'success');
-}
-
-let rowCounter = 0;
-function addSecretRow() {
-  const id = ++rowCounter;
-  const container = document.getElementById('secret-rows');
-
-  // Add labels row on first row
-  if (container.children.length === 0) {
-    const labels = document.createElement('div');
-    labels.className = 'secret-row-labels';
-    labels.id = 'secret-row-labels';
-    labels.innerHTML = '<span>Key</span><span>Value</span><span></span>';
-    container.appendChild(labels);
-  }
-
-  const row = document.createElement('div');
-  row.className = 'secret-row';
-  row.id = `row-${id}`;
-  row.innerHTML = `
-    <input class="form-input row-key" placeholder="e.g. API_KEY" style="text-transform:uppercase" />
-    <input class="form-input row-val" type="password" placeholder="secret value..." />
-    <button class="row-del" onclick="removeSecretRow(${id})" title="Remove">✕</button>`;
-  container.appendChild(row);
-
-  // Focus the key field of the new row
-  row.querySelector('.row-key').focus();
-}
-
-function removeSecretRow(id) {
-  const row = document.getElementById(`row-${id}`);
-  if (row) row.remove();
-  const container = document.getElementById('secret-rows');
-  // Remove labels if no rows remain
-  if (container.querySelectorAll('.secret-row').length === 0) {
-    const labels = document.getElementById('secret-row-labels');
-    if (labels) labels.remove();
-  }
-}
-
-function initSecretRows() {
-  const container = document.getElementById('secret-rows');
-  container.innerHTML = '';
-  rowCounter = 0;
-  addSecretRow();
-}
-
-async function deleteProject() {
-  if (!confirm(`Delete project "${currentProject}" and ALL its secrets? This cannot be undone.`)) return;
-  const res = await fetch(`/api/projects/${currentProject}`, {method:'DELETE'});
-  const data = await res.json();
-  if (!res.ok) return toast(data.error || 'Failed', 'error');
-  currentProject = null;
-  decryptedSecrets = {};
-  document.getElementById('topbar-title').textContent = 'Select a Project';
-  document.getElementById('topbar-desc').textContent = 'Choose a project from the sidebar';
-  document.getElementById('topbar-actions').style.display = 'none';
-  document.getElementById('content').innerHTML = `<div class="empty-state"><div class="empty-icon">🔐</div><div class="empty-title">No project selected</div></div>`;
-  await loadProjects();
-  toast('Project deleted', 'success');
-}
-
-function handleFileSelect(event) {
-  const file = event.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = e => {
-    fileContent = e.target.result;
-    const preview = document.getElementById('file-preview');
-    document.getElementById('file-preview-content').textContent = fileContent.slice(0, 500) + (fileContent.length > 500 ? '\n...' : '');
-    preview.style.display = 'block';
-    document.getElementById('raw-input-area').style.display = 'none';
-  };
-  reader.readAsText(file);
-}
-
-function toggleRawInput() {
-  const area = document.getElementById('raw-input-area');
-  area.style.display = area.style.display === 'none' ? 'block' : 'none';
-  fileContent = null;
-  document.getElementById('file-preview').style.display = 'none';
-}
-
-function checkPhraseStrength(input, targetId) {
-  const v = input.value;
-  const el = document.getElementById(targetId);
-  if (!v) { el.textContent = ''; return; }
-  if (v.length < 6) { el.style.color = 'var(--danger)'; el.textContent = '⚠ Too short'; }
-  else if (v.length < 10) { el.style.color = '#facc15'; el.textContent = '⚡ Moderate — add more characters'; }
-  else { el.style.color = 'var(--green)'; el.textContent = '✓ Strong passphrase'; }
-}
-
-// Drag & drop
-const dz = document.getElementById('drop-zone');
-if (dz) {
-  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
-  dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
-  dz.addEventListener('drop', e => {
-    e.preventDefault(); dz.classList.remove('drag');
-    const file = e.dataTransfer.files[0];
-    if (file) { document.getElementById('file-input').files = e.dataTransfer.files; handleFileSelect({target:{files:[file]}}); }
-  });
-}
-
-function openModal(id) {
-  document.getElementById('modal-' + id).classList.add('open');
-  if (id === 'add-raw') initSecretRows();
-}
-function closeModal(id) { document.getElementById('modal-' + id).classList.remove('open'); }
-
-document.querySelectorAll('.modal-overlay').forEach(m => {
-  m.addEventListener('click', e => { if (e.target === m) m.classList.remove('open'); });
-});
-
-function toast(msg, type = 'success') {
-  const container = document.getElementById('toasts');
-  const el = document.createElement('div');
-  el.className = `toast ${type}`;
-  el.textContent = msg;
-  container.appendChild(el);
-  setTimeout(() => el.remove(), 3000);
-}
 </script>
 </body>
 </html>
