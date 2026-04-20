@@ -269,6 +269,31 @@
   }
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
 
+  /* User badge */
+  .user-badge {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface2);
+    font-size: 11px; color: var(--muted);
+  }
+  .user-avatar {
+    width: 24px; height: 24px; border-radius: 50%;
+    object-fit: cover; flex-shrink: 0;
+  }
+  .user-avatar-fallback {
+    width: 24px; height: 24px; border-radius: 50%;
+    background: rgba(124,109,250,0.2); border: 1px solid var(--accent);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; color: var(--accent); flex-shrink: 0;
+  }
+  .btn-logout {
+    padding: 6px 12px; border-radius: 8px; font-family: inherit;
+    font-size: 11px; cursor: pointer; border: 1px solid var(--border);
+    background: transparent; color: var(--muted); transition: all 0.15s;
+    text-decoration: none; display: flex; align-items: center;
+  }
+  .btn-logout:hover { background: var(--surface2); color: var(--text); }
+
   .tag {
     display: inline-flex; align-items: center; gap: 4px;
     padding: 3px 8px; border-radius: 4px; font-size: 10px;
@@ -287,6 +312,17 @@
     <div class="logo">
       <div class="logo-mark">Vault<span>Env</span></div>
       <div class="logo-sub">Encrypted Secret Manager</div>
+      <div style="margin-top:12px;display:flex;align-items:center;gap:8px;justify-content:space-between">
+        <div class="user-badge">
+          {% if user.picture %}
+          <img class="user-avatar" src="{{ user.picture }}" alt="" referrerpolicy="no-referrer" />
+          {% else %}
+          <div class="user-avatar-fallback">{{ user.email[0].upper() }}</div>
+          {% endif %}
+          <span style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ user.email }}</span>
+        </div>
+        <a class="btn-logout" href="/auth/logout" title="Sign out">⏻</a>
+      </div>
     </div>
 
     <div class="sidebar-section">

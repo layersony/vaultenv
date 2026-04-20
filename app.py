@@ -3,7 +3,9 @@ import hashlib
 import secrets
 from contextlib import contextmanager
 from datetime import datetime, UTC
-from flask import Flask, render_template, request, jsonify
+from functools import wraps
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for
+from authlib.integrations.flask_client import OAuth
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
@@ -15,10 +17,87 @@ from dotenv import load_dotenv
 load_dotenv()
 
 app = Flask(__name__)
-app.secret_key = secrets.token_hex(32)
+app.secret_key = os.getenv("SECRET_KEY", secrets.token_hex(32))
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://localhost/vaultenv")
 
+# ---------------------------------------------------------------------------
+# Google OAuth
+# ---------------------------------------------------------------------------
+
+ALLOWED_EMAILS = {
+    e.strip().lower()
+    for e in os.getenv("ALLOWED_EMAILS", "").split(",")
+    if e.strip()
+}
+
+oauth = OAuth(app)
+google = oauth.register(
+    name="google",
+    client_id=os.getenv("GOOGLE_CLIENT_ID"),
+    client_secret=os.getenv("GOOGLE_CLIENT_SECRET"),
+    server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
+    client_kwargs={"scope": "openid email profile"},
+)
+
+
+def login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not session.get("user"):
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "Unauthorized", "login_url": "/login"}), 401
+            return redirect(url_for("login_page"))
+        return f(*args, **kwargs)
+    return decorated
+
+
+# ---------------------------------------------------------------------------
+# Auth routes
+# ---------------------------------------------------------------------------
+
+@app.route("/login")
+def login_page():
+    if session.get("user"):
+        return redirect(url_for("index"))
+    error = request.args.get("error")
+    return render_template("login.html", error=error)
+
+
+@app.route("/google")
+def auth_google():
+    redirect_uri = url_for("auth_callback", _external=True)
+    return google.authorize_redirect(redirect_uri)
+
+
+@app.route("/callback")
+def auth_callback():
+    token = google.authorize_access_token()
+    user_info = token.get("userinfo")
+    if not user_info:
+        return redirect(url_for("login_page", error="Could not retrieve account info from Google."))
+
+    email = user_info.get("email", "").lower()
+    if ALLOWED_EMAILS and email not in ALLOWED_EMAILS:
+        return redirect(url_for("login_page", error=f"Access denied. {email} is not authorised to use this app."))
+
+    session["user"] = {
+        "email": email,
+        "name": user_info.get("name", ""),
+        "picture": user_info.get("picture", ""),
+    }
+    return redirect(url_for("index"))
+
+
+@app.route("/auth/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login_page"))
+
+
+# ---------------------------------------------------------------------------
+# Database
+# ---------------------------------------------------------------------------
 
 def get_conn():
     return psycopg2.connect(DATABASE_URL)
@@ -110,10 +189,12 @@ def parse_env_content(content: str) -> dict:
 # ---------------------------------------------------------------------------
 
 @app.route("/")
+@login_required
 def index():
-    return render_template("index.html")
+    return render_template("index.html", user=session["user"])
 
 @app.route("/api/projects", methods=["GET"])
+@login_required
 def get_projects():
     with db() as cur:
         cur.execute("SELECT name, description, created_at FROM projects")
@@ -129,6 +210,7 @@ def get_projects():
     return jsonify(result)
 
 @app.route("/api/projects", methods=["POST"])
+@login_required
 def create_project():
     body        = request.json or {}
     name        = body.get("name", "").strip()
@@ -146,6 +228,7 @@ def create_project():
     return jsonify({"success": True, "project": name})
 
 @app.route("/api/projects/<project>/upload", methods=["POST"])
+@login_required
 def upload_env(project):
     with db() as cur:
         cur.execute("SELECT name FROM projects WHERE name = %s", (project,))
@@ -189,6 +272,7 @@ def upload_env(project):
     return jsonify({"success": True, "keys_added": keys_added, "total_keys": total})
 
 @app.route("/api/projects/<project>/secrets", methods=["POST"])
+@login_required
 def get_secrets(project):
     with db() as cur:
         cur.execute("SELECT name FROM projects WHERE name = %s", (project,))
@@ -223,6 +307,7 @@ def get_secrets(project):
     return jsonify({"secrets": decrypted, "failed_keys": failed_keys})
 
 @app.route("/api/projects/<project>/secrets/<key>", methods=["PATCH"])
+@login_required
 def edit_secret(project, key):
     with db() as cur:
         cur.execute(
@@ -277,6 +362,7 @@ def edit_secret(project, key):
     return jsonify({"success": True, "key": new_key})
 
 @app.route("/api/projects/<project>/secrets/<key>", methods=["DELETE"])
+@login_required
 def delete_secret(project, key):
     with db() as cur:
         cur.execute(
@@ -299,6 +385,7 @@ def delete_secret(project, key):
     return jsonify({"success": True})
 
 @app.route("/api/projects/<project>", methods=["DELETE"])
+@login_required
 def delete_project(project):
     with db() as cur:
         cur.execute("SELECT name FROM projects WHERE name = %s", (project,))
@@ -308,4 +395,6 @@ def delete_project(project):
     return jsonify({"success": True})
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    port = os.getenv("PORT")
+    debug = os.getenv("DEBUG")
+    app.run(debug=debug, port=port)
