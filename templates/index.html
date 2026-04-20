@@ -303,6 +303,31 @@
   .divider { height: 1px; background: var(--border); margin: 16px 0; }
 
   .raw-toggle { font-size: 11px; color: var(--accent); cursor: pointer; margin-bottom: 8px; display: block; }
+
+  /* Loading states */
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spinner {
+    display: inline-block; width: 12px; height: 12px;
+    border: 2px solid rgba(255,255,255,0.25);
+    border-top-color: currentColor; border-radius: 50%;
+    animation: spin 0.6s linear infinite; flex-shrink: 0;
+  }
+  .btn:disabled { opacity: 0.6; cursor: not-allowed; pointer-events: none; }
+  .icon-btn:disabled { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
+  .content-loader {
+    display: flex; align-items: center; justify-content: center;
+    height: 100%; flex-direction: column; gap: 12px; color: var(--muted); font-size: 12px;
+  }
+  .content-loader-spin {
+    width: 28px; height: 28px; border: 3px solid var(--border);
+    border-top-color: var(--accent); border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+  }
+  @keyframes shimmer { 0%,100% { opacity: 0.35; } 50% { opacity: 0.7; } }
+  .sidebar-skeleton {
+    height: 52px; background: var(--surface2); border-radius: 8px;
+    border: 1px solid var(--border); animation: shimmer 1.3s ease-in-out infinite;
+  }
 </style>
 </head>
 <body>
@@ -344,7 +369,7 @@
       <div class="topbar-actions" id="topbar-actions" style="display:none">
         <button class="btn btn-ghost" onclick="openModal('upload-env')">⬆ Upload .env</button>
         <button class="btn btn-ghost" onclick="openModal('add-raw')">+ Add Secret</button>
-        <button class="btn btn-danger" onclick="deleteProject()">🗑 Delete Project</button>
+        <button class="btn btn-danger" id="btn-delete-project" onclick="deleteProject()">🗑 Delete Project</button>
       </div>
     </div>
 
@@ -373,7 +398,7 @@
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="closeModal('new-project')">Cancel</button>
-      <button class="btn btn-primary" onclick="createProject()">Create Project</button>
+      <button class="btn btn-primary" id="btn-create-project" onclick="createProject()">Create Project</button>
     </div>
   </div>
 </div>
@@ -405,7 +430,7 @@
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="closeModal('upload-env')">Cancel</button>
-      <button class="btn btn-primary" onclick="uploadEnv()">Encrypt & Store</button>
+      <button class="btn btn-primary" id="btn-upload-env" onclick="uploadEnv()">Encrypt &amp; Store</button>
     </div>
   </div>
 </div>
@@ -424,7 +449,7 @@
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="closeModal('add-raw')">Cancel</button>
-      <button class="btn btn-primary" onclick="addSecret()">Encrypt & Save All</button>
+      <button class="btn btn-primary" id="btn-add-secret" onclick="addSecret()">Encrypt &amp; Save All</button>
     </div>
   </div>
 </div>
@@ -452,7 +477,7 @@
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="closeModal('edit-secret')">Cancel</button>
-      <button class="btn btn-primary" onclick="saveEditSecret()">Save Changes</button>
+      <button class="btn btn-primary" id="btn-save-edit" onclick="saveEditSecret()">Save Changes</button>
     </div>
   </div>
 </div>
@@ -464,10 +489,26 @@
   let decryptedSecrets = {};
   let fileContent = null;
 
+  function setLoading(btn, on) {
+    if (!btn) return;
+    if (on) {
+      btn._origHTML = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner"></span> ${btn.textContent.trim()}`;
+    } else {
+      btn.disabled = false;
+      btn.innerHTML = btn._origHTML || btn.innerHTML;
+    }
+  }
+
   // Init
   loadProjects();
 
   async function loadProjects() {
+    const list = document.getElementById('project-list');
+    if (!list.querySelector('.project-item')) {
+      list.innerHTML = Array(3).fill('<div class="sidebar-skeleton"></div>').join('');
+    }
     const res = await fetch('/api/projects');
     const projects = await res.json();
     renderSidebar(projects);
@@ -498,6 +539,8 @@
   }
 
   async function renderProjectView() {
+    const content = document.getElementById('content');
+    content.innerHTML = `<div class="content-loader"><div class="content-loader-spin"></div><span>Loading…</span></div>`;
     const res = await fetch('/api/projects');
     const projects = await res.json();
     const proj = projects.find(p => p.name === currentProject);
@@ -508,8 +551,6 @@
       ? `<span class="status-dot"></span>${proj.description} — ${proj.key_count} encrypted secret${proj.key_count !== 1 ? 's' : ''}`
       : `<span class="status-dot"></span>${proj.key_count} encrypted secret${proj.key_count !== 1 ? 's' : ''}`;
     document.getElementById('topbar-actions').style.display = 'flex';
-
-    const content = document.getElementById('content');
 
     if (proj.key_count === 0) {
       content.innerHTML = `
@@ -528,7 +569,7 @@
     content.innerHTML = `
       <div class="unlock-bar">
         <input type="password" id="unlock-phrase" placeholder="Enter passphrase to decrypt secrets..." onkeydown="if(event.key==='Enter')unlockSecrets()" />
-        <button class="btn btn-primary" onclick="unlockSecrets()">🔓 Unlock</button>
+        <button class="btn btn-primary" id="btn-unlock" onclick="unlockSecrets()">🔓 Unlock</button>
         ${Object.keys(decryptedSecrets).length ? '<button class="btn btn-ghost" onclick="lockSecrets()">🔒 Lock</button>' : ''}
       </div>
       <div class="secrets-header">
@@ -570,11 +611,14 @@
   async function unlockSecrets() {
     const phrase = document.getElementById('unlock-phrase').value;
     if (!phrase) return toast('Enter your passphrase', 'error');
+    const btn = document.getElementById('btn-unlock');
+    setLoading(btn, true);
     const res = await fetch(`/api/projects/${currentProject}/secrets`, {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({phrase})
     });
     const data = await res.json();
+    setLoading(btn, false);
     if (!res.ok) return toast(data.error || 'Invalid passphrase', 'error');
     decryptedSecrets = data.secrets;
     toast(`Decrypted ${Object.keys(decryptedSecrets).length} secrets`, 'success');
@@ -607,12 +651,18 @@
   async function deleteKey(key) {
     const phrase = document.getElementById('unlock-phrase')?.value || prompt('Enter passphrase to confirm deletion:');
     if (!phrase) return;
+    const card = document.getElementById(`card-${key}`);
+    const delBtn = card?.querySelector('.icon-btn.danger');
+    if (delBtn) { delBtn.disabled = true; delBtn.innerHTML = '<span class="spinner" style="border-top-color:var(--danger)"></span>'; }
     const res = await fetch(`/api/projects/${currentProject}/secrets/${key}`, {
       method: 'DELETE', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({phrase})
     });
     const data = await res.json();
-    if (!res.ok) return toast(data.error || 'Failed', 'error');
+    if (!res.ok) {
+      if (delBtn) { delBtn.disabled = false; delBtn.innerHTML = '🗑'; }
+      return toast(data.error || 'Failed', 'error');
+    }
     delete decryptedSecrets[key];
     toast(`Deleted ${key}`, 'success');
     await loadProjects();
@@ -623,11 +673,14 @@
     const name = document.getElementById('new-proj-name').value.trim();
     const desc = document.getElementById('new-proj-desc').value.trim();
     if (!name) return toast('Project name is required', 'error');
+    const btn = document.getElementById('btn-create-project');
+    setLoading(btn, true);
     const res = await fetch('/api/projects', {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({name, description: desc})
     });
     const data = await res.json();
+    setLoading(btn, false);
     if (!res.ok) return toast(data.error || 'Failed', 'error');
     closeModal('new-project');
     document.getElementById('new-proj-name').value = '';
@@ -654,8 +707,11 @@
       return toast('Upload a file or paste content', 'error');
     }
 
+    const btn = document.getElementById('btn-upload-env');
+    setLoading(btn, true);
     const res = await fetch(`/api/projects/${currentProject}/upload`, {method:'POST', body: formData});
     const data = await res.json();
+    setLoading(btn, false);
     if (!res.ok) return toast(data.error || 'Failed', 'error');
     closeModal('upload-env');
     document.getElementById('upload-phrase').value = '';
@@ -687,8 +743,11 @@
     formData.append('phrase', phrase);
     formData.append('raw_content', pairs.join('\n'));
 
+    const btn = document.getElementById('btn-add-secret');
+    setLoading(btn, true);
     const res = await fetch(`/api/projects/${currentProject}/upload`, {method:'POST', body: formData});
     const data = await res.json();
+    setLoading(btn, false);
     if (!res.ok) return toast(data.error || 'Failed', 'error');
 
     closeModal('add-raw');
@@ -768,12 +827,15 @@
     if (!newValue) return toast('Value is required', 'error');
     if (!phrase)   return toast('Passphrase is required', 'error');
 
+    const btn = document.getElementById('btn-save-edit');
+    setLoading(btn, true);
     const res = await fetch(`/api/projects/${currentProject}/secrets/${editingKey}`, {
       method: 'PATCH',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({ phrase, new_value: newValue, new_key: newKey }),
     });
     const data = await res.json();
+    setLoading(btn, false);
     if (!res.ok) return toast(data.error || 'Failed to update', 'error');
 
     // Update in-memory decrypted store
@@ -789,8 +851,11 @@
 
   async function deleteProject() {
     if (!confirm(`Delete project "${currentProject}" and ALL its secrets? This cannot be undone.`)) return;
+    const btn = document.getElementById('btn-delete-project');
+    setLoading(btn, true);
     const res = await fetch(`/api/projects/${currentProject}`, {method:'DELETE'});
     const data = await res.json();
+    setLoading(btn, false);
     if (!res.ok) return toast(data.error || 'Failed', 'error');
     currentProject = null;
     decryptedSecrets = {};
